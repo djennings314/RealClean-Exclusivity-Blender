@@ -26,12 +26,18 @@ interface MasterRecord {
 
 interface ProcessedContact {
   contact_id: string;
+  // Primary aircraft (most flights)
   registration: string;
   flight_count: number;
   airports: string;
   brand: string;
   model: string;
   category: string;
+  // Aggregated data
+  total_flights: number;
+  total_aircraft: number;
+  all_registrations: string;
+  all_aircraft_details: string;
   masterData: Record<string, string>;
   originalFranchises: string[];
   assignedFranchise: string;
@@ -304,7 +310,13 @@ export default function Home() {
     setStatusText("Extracting contacts from franchises...");
     setProgress(30);
     
-    const allContacts = new Map<string, ProcessedContact>();
+    // First pass: collect all aircraft per contact per franchise
+    const contactAircraftMap = new Map<string, {
+      contact_id: string;
+      aircraft: { registration: string; flight_count: number; airports: string; brand: string; model: string; category: string }[];
+      franchises: Set<string>;
+      masterData: Record<string, string>;
+    }>();
     
     for (let i = 0; i < franchiseFiles.length; i++) {
       const franchise = franchiseFiles[i];
@@ -336,38 +348,75 @@ export default function Home() {
         // Get master data
         const master = masterMap.get(contactId);
         
-        // Create or update contact record
-        const existingContact = allContacts.get(`${contactId}-${registration}`);
+        // Get or create contact entry
+        let contactEntry = contactAircraftMap.get(contactId);
+        if (!contactEntry) {
+          contactEntry = {
+            contact_id: contactId,
+            aircraft: [],
+            franchises: new Set(),
+            masterData: master ? { ...master } : {}
+          };
+          contactAircraftMap.set(contactId, contactEntry);
+        }
         
-        if (existingContact) {
-          // Contact already seen - add this franchise to their list
-          if (!existingContact.originalFranchises.includes(franchise.name)) {
-            existingContact.originalFranchises.push(franchise.name);
-          }
-          // Update flight count if this franchise has higher
-          if (flightCount > existingContact.flight_count) {
-            existingContact.flight_count = flightCount;
-            existingContact.airports = airports;
+        // Add franchise
+        contactEntry.franchises.add(franchise.name);
+        
+        // Check if we already have this aircraft for this contact
+        const existingAircraft = contactEntry.aircraft.find(a => a.registration === registration);
+        if (existingAircraft) {
+          // Update if this franchise has higher flight count
+          if (flightCount > existingAircraft.flight_count) {
+            existingAircraft.flight_count = flightCount;
+            existingAircraft.airports = airports;
           }
         } else {
-          // New contact
-          const contact: ProcessedContact = {
-            contact_id: contactId,
-            registration: registration,
+          // Add new aircraft
+          contactEntry.aircraft.push({
+            registration,
             flight_count: flightCount,
-            airports: airports,
+            airports,
             brand: aircraft?.brand || '',
             model: aircraft?.model || '',
-            category: aircraft?.category || '',
-            masterData: master ? { ...master } : {},
-            originalFranchises: [franchise.name],
-            assignedFranchise: franchise.name // Default assignment
-          };
-          allContacts.set(`${contactId}-${registration}`, contact);
+            category: aircraft?.category || ''
+          });
         }
       }
       
       await new Promise(r => setTimeout(r, 100));
+    }
+    
+    // Second pass: create ProcessedContact with primary aircraft and aggregated data
+    const allContacts = new Map<string, ProcessedContact>();
+    
+    for (const [contactId, entry] of contactAircraftMap) {
+      // Sort aircraft by flight count descending
+      entry.aircraft.sort((a, b) => b.flight_count - a.flight_count);
+      
+      const primary = entry.aircraft[0];
+      const totalFlights = entry.aircraft.reduce((sum, a) => sum + a.flight_count, 0);
+      const allRegistrations = entry.aircraft.map(a => a.registration).join(', ');
+      const allAircraftDetails = entry.aircraft.map(a => `${a.registration} (${a.brand} ${a.model})`).join(', ');
+      
+      const contact: ProcessedContact = {
+        contact_id: contactId,
+        registration: primary.registration,
+        flight_count: primary.flight_count,
+        airports: primary.airports,
+        brand: primary.brand,
+        model: primary.model,
+        category: primary.category,
+        total_flights: totalFlights,
+        total_aircraft: entry.aircraft.length,
+        all_registrations: allRegistrations,
+        all_aircraft_details: allAircraftDetails,
+        masterData: entry.masterData,
+        originalFranchises: Array.from(entry.franchises),
+        assignedFranchise: Array.from(entry.franchises)[0] // Default to first
+      };
+      
+      allContacts.set(contactId, contact);
     }
     
     // Now balance the distribution
@@ -453,12 +502,16 @@ export default function Home() {
   const exportFranchise = (franchise: FranchiseData) => {
     const rows = franchise.contacts.map(c => {
       const row: Record<string, string> = {
-        registration: c.registration,
-        flight_count: c.flight_count.toString(),
-        airports: c.airports,
-        brand: c.brand,
-        model: c.model,
-        category: c.category
+        primary_registration: c.registration,
+        primary_brand: c.brand,
+        primary_model: c.model,
+        primary_category: c.category,
+        primary_flights: c.flight_count.toString(),
+        primary_airports: c.airports,
+        total_aircraft_owned: c.total_aircraft.toString(),
+        total_flights: c.total_flights.toString(),
+        all_registrations: c.all_registrations,
+        all_aircraft_details: c.all_aircraft_details
       };
       
       selectedColumns.forEach(col => {
@@ -485,12 +538,16 @@ export default function Home() {
     franchises.forEach(franchise => {
       const rows = franchise.contacts.map(c => {
         const row: Record<string, string> = {
-          registration: c.registration,
-          flight_count: c.flight_count.toString(),
-          airports: c.airports,
-          brand: c.brand,
-          model: c.model,
-          category: c.category
+          primary_registration: c.registration,
+          primary_brand: c.brand,
+          primary_model: c.model,
+          primary_category: c.category,
+          primary_flights: c.flight_count.toString(),
+          primary_airports: c.airports,
+          total_aircraft_owned: c.total_aircraft.toString(),
+          total_flights: c.total_flights.toString(),
+          all_registrations: c.all_registrations,
+          all_aircraft_details: c.all_aircraft_details
         };
         
         selectedColumns.forEach(col => {
@@ -800,9 +857,9 @@ export default function Home() {
                       <tr>
                         <th className="px-4 py-3 text-left text-gray-400 font-medium">Contact</th>
                         <th className="px-4 py-3 text-left text-gray-400 font-medium">Company</th>
-                        <th className="px-4 py-3 text-left text-gray-400 font-medium">Registration</th>
-                        <th className="px-4 py-3 text-left text-gray-400 font-medium">Aircraft</th>
-                        <th className="px-4 py-3 text-left text-gray-400 font-medium">Flights</th>
+                        <th className="px-4 py-3 text-left text-gray-400 font-medium">Primary Aircraft</th>
+                        <th className="px-4 py-3 text-left text-gray-400 font-medium">Total Owned</th>
+                        <th className="px-4 py-3 text-left text-gray-400 font-medium">Total Flights</th>
                         <th className="px-4 py-3 text-left text-gray-400 font-medium">Contested</th>
                         <th className="px-4 py-3 text-left text-gray-400 font-medium">Actions</th>
                       </tr>
@@ -812,7 +869,7 @@ export default function Home() {
                         .find(f => f.name === selectedFranchise)
                         ?.contacts.slice(0, 100)
                         .map((contact, idx) => (
-                          <tr key={`${contact.contact_id}-${contact.registration}-${idx}`} className="hover:bg-[#1a1a2e]/50">
+                          <tr key={`${contact.contact_id}-${idx}`} className="hover:bg-[#1a1a2e]/50">
                             <td className="px-4 py-3">
                               <div>
                                 <p className="text-white font-medium">
@@ -824,17 +881,24 @@ export default function Home() {
                             <td className="px-4 py-3 text-gray-300">
                               {contact.masterData["Company"] || "—"}
                             </td>
-                            <td className="px-4 py-3 font-mono text-[#e94560]">
-                              {contact.registration}
-                            </td>
                             <td className="px-4 py-3">
                               <div>
-                                <p className="text-white">{contact.brand} {contact.model}</p>
+                                <p className="font-mono text-[#e94560]">{contact.registration}</p>
+                                <p className="text-white text-xs">{contact.brand} {contact.model}</p>
                                 <p className="text-gray-500 text-xs">{contact.category}</p>
                               </div>
                             </td>
+                            <td className="px-4 py-3">
+                              {contact.total_aircraft > 1 ? (
+                                <span className="px-2 py-1 bg-[#533483]/30 text-[#e94560] rounded text-xs font-medium">
+                                  {contact.total_aircraft} aircraft
+                                </span>
+                              ) : (
+                                <span className="text-gray-400">1</span>
+                              )}
+                            </td>
                             <td className="px-4 py-3 text-white font-medium">
-                              {contact.flight_count}
+                              {contact.total_flights}
                             </td>
                             <td className="px-4 py-3">
                               {contact.originalFranchises.length > 1 ? (
