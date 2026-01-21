@@ -1,0 +1,939 @@
+"use client";
+
+import { useState, useCallback, useMemo } from "react";
+import Papa from "papaparse";
+import JSZip from "jszip";
+
+// Types
+interface AircraftRecord {
+  n_number: string;
+  "Contact ID": string;
+  brand: string;
+  model: string;
+  category: string;
+}
+
+interface FranchiseRecord {
+  contact_id: string;
+  registration: string;
+  [key: string]: string;
+}
+
+interface MasterRecord {
+  "Contact ID": string;
+  [key: string]: string;
+}
+
+interface ProcessedContact {
+  contact_id: string;
+  registration: string;
+  flight_count: number;
+  airports: string;
+  brand: string;
+  model: string;
+  category: string;
+  masterData: Record<string, string>;
+  originalFranchises: string[];
+  assignedFranchise: string;
+}
+
+interface FranchiseData {
+  name: string;
+  fileName: string;
+  contacts: ProcessedContact[];
+}
+
+type AppStep = "upload" | "processing" | "review" | "export";
+
+// Blender Animation Component
+function BlenderAnimation({ progress, statusText }: { progress: number; statusText: string }) {
+  return (
+    <div className="flex flex-col items-center justify-center min-h-[60vh] gap-8">
+      {/* Blender Container with Vibration */}
+      <div className="relative animate-[vibrate_0.1s_linear_infinite]">
+        <svg
+          width="200"
+          height="280"
+          viewBox="0 0 200 280"
+          className="drop-shadow-2xl"
+        >
+          {/* Blender Base */}
+          <ellipse cx="100" cy="265" rx="70" ry="12" fill="#1a1a2e" />
+          <rect x="40" y="220" width="120" height="50" rx="8" fill="#16213e" />
+          <rect x="45" y="225" width="110" height="40" rx="6" fill="#0f3460" />
+          
+          {/* Speed buttons */}
+          <circle cx="65" cy="245" r="8" fill="#e94560" className="animate-pulse" />
+          <circle cx="100" cy="245" r="8" fill="#533483" />
+          <circle cx="135" cy="245" r="8" fill="#533483" />
+          
+          {/* Blender Jar */}
+          <path
+            d="M55 220 L45 80 Q45 60 65 60 L135 60 Q155 60 155 80 L145 220"
+            fill="none"
+            stroke="#e2e8f0"
+            strokeWidth="4"
+          />
+          <path
+            d="M55 220 L45 80 Q45 60 65 60 L135 60 Q155 60 155 80 L145 220 Z"
+            fill="rgba(226, 232, 240, 0.15)"
+          />
+          
+          {/* Liquid inside - animated */}
+          <g className="animate-[slosh_0.5s_ease-in-out_infinite]">
+            <path
+              d="M58 215 L50 120 Q52 110 70 110 L130 110 Q148 110 150 120 L142 215 Z"
+              fill="url(#liquidGradient)"
+            />
+            {/* Bubbles */}
+            <circle cx="80" cy="180" r="4" fill="rgba(255,255,255,0.4)" className="animate-[bubble1_1s_ease-in-out_infinite]" />
+            <circle cx="110" cy="160" r="3" fill="rgba(255,255,255,0.3)" className="animate-[bubble2_0.8s_ease-in-out_infinite]" />
+            <circle cx="95" cy="190" r="5" fill="rgba(255,255,255,0.35)" className="animate-[bubble3_1.2s_ease-in-out_infinite]" />
+            <circle cx="120" cy="175" r="3" fill="rgba(255,255,255,0.4)" className="animate-[bubble1_0.9s_ease-in-out_infinite]" />
+            <circle cx="75" cy="150" r="4" fill="rgba(255,255,255,0.3)" className="animate-[bubble2_1.1s_ease-in-out_infinite]" />
+          </g>
+          
+          {/* Blender Lid */}
+          <ellipse cx="100" cy="60" rx="50" ry="10" fill="#1a1a2e" />
+          <rect x="90" y="30" width="20" height="35" rx="4" fill="#16213e" />
+          <rect x="85" y="20" width="30" height="15" rx="4" fill="#0f3460" />
+          
+          {/* Spinning blade glow */}
+          <ellipse 
+            cx="100" 
+            cy="200" 
+            rx="25" 
+            ry="8" 
+            fill="url(#bladeGlow)"
+            className="animate-[spin_0.2s_linear_infinite] origin-center"
+          />
+          
+          {/* Gradients */}
+          <defs>
+            <linearGradient id="liquidGradient" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stopColor="#e94560" stopOpacity="0.8" />
+              <stop offset="50%" stopColor="#533483" stopOpacity="0.9" />
+              <stop offset="100%" stopColor="#0f3460" stopOpacity="0.95" />
+            </linearGradient>
+            <radialGradient id="bladeGlow">
+              <stop offset="0%" stopColor="#e94560" stopOpacity="0.8" />
+              <stop offset="100%" stopColor="#e94560" stopOpacity="0" />
+            </radialGradient>
+          </defs>
+        </svg>
+      </div>
+      
+      {/* Status Text */}
+      <div className="text-center space-y-4">
+        <h2 className="text-2xl font-bold text-white tracking-wide">
+          Blending Your Data...
+        </h2>
+        <p className="text-[#e94560] font-mono text-lg">{statusText}</p>
+        
+        {/* Progress Bar */}
+        <div className="w-80 h-3 bg-[#16213e] rounded-full overflow-hidden">
+          <div 
+            className="h-full bg-gradient-to-r from-[#e94560] via-[#533483] to-[#e94560] transition-all duration-300 ease-out animate-[shimmer_1s_linear_infinite]"
+            style={{ 
+              width: `${progress}%`,
+              backgroundSize: '200% 100%',
+            }}
+          />
+        </div>
+        <p className="text-gray-400 text-sm">{Math.round(progress)}% complete</p>
+      </div>
+    </div>
+  );
+}
+
+// File Upload Component
+function FileUpload({ 
+  label, 
+  description, 
+  accept, 
+  onUpload, 
+  uploaded,
+  multiple = false,
+  fileCount = 0
+}: { 
+  label: string; 
+  description: string; 
+  accept: string; 
+  onUpload: (files: FileList) => void;
+  uploaded: boolean;
+  multiple?: boolean;
+  fileCount?: number;
+}) {
+  const [dragOver, setDragOver] = useState(false);
+  
+  const handleDrop = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    setDragOver(false);
+    if (e.dataTransfer.files.length > 0) {
+      onUpload(e.dataTransfer.files);
+    }
+  }, [onUpload]);
+  
+  return (
+    <div
+      className={`relative border-2 border-dashed rounded-xl p-8 transition-all duration-300 cursor-pointer
+        ${dragOver ? 'border-[#e94560] bg-[#e94560]/10' : uploaded ? 'border-green-500 bg-green-500/10' : 'border-[#533483] hover:border-[#e94560] bg-[#16213e]/50'}`}
+      onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={handleDrop}
+      onClick={() => document.getElementById(`file-${label}`)?.click()}
+    >
+      <input
+        id={`file-${label}`}
+        type="file"
+        accept={accept}
+        multiple={multiple}
+        className="hidden"
+        onChange={(e) => e.target.files && onUpload(e.target.files)}
+      />
+      <div className="text-center space-y-3">
+        <div className={`text-4xl ${uploaded ? 'text-green-500' : 'text-[#533483]'}`}>
+          {uploaded ? '✓' : '📁'}
+        </div>
+        <h3 className="text-lg font-semibold text-white">{label}</h3>
+        <p className="text-gray-400 text-sm">{description}</p>
+        {uploaded && (
+          <p className="text-green-400 text-sm font-medium">
+            {fileCount > 1 ? `${fileCount} files uploaded!` : 'Uploaded!'}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// Main App Component
+export default function Home() {
+  const [step, setStep] = useState<AppStep>("upload");
+  const [progress, setProgress] = useState(0);
+  const [statusText, setStatusText] = useState("");
+  
+  // File data
+  const [aircraftData, setAircraftData] = useState<AircraftRecord[]>([]);
+  const [masterData, setMasterData] = useState<MasterRecord[]>([]);
+  const [franchiseFiles, setFranchiseFiles] = useState<{ name: string; data: FranchiseRecord[] }[]>([]);
+  
+  // Processed data
+  const [franchises, setFranchises] = useState<FranchiseData[]>([]);
+  const [selectedColumns, setSelectedColumns] = useState<string[]>([]);
+  const [availableColumns, setAvailableColumns] = useState<string[]>([]);
+  
+  // UI state
+  const [selectedFranchise, setSelectedFranchise] = useState<string | null>(null);
+  const [reassignContact, setReassignContact] = useState<ProcessedContact | null>(null);
+  
+  // Parse CSV file
+  const parseCSV = <T,>(file: File): Promise<T[]> => {
+    return new Promise((resolve, reject) => {
+      Papa.parse(file, {
+        header: true,
+        skipEmptyLines: true,
+        complete: (results) => resolve(results.data as T[]),
+        error: (error) => reject(error)
+      });
+    });
+  };
+  
+  // Handle aircraft reference upload
+  const handleAircraftUpload = async (files: FileList) => {
+    const data = await parseCSV<AircraftRecord>(files[0]);
+    setAircraftData(data);
+  };
+  
+  // Handle master list upload
+  const handleMasterUpload = async (files: FileList) => {
+    const data = await parseCSV<MasterRecord>(files[0]);
+    setMasterData(data);
+    
+    // Get available columns (excluding internal/system columns)
+    const cols = Object.keys(data[0] || {}).filter(col => 
+      !['ZoomInfo Company ID - Internal', 'ZoomInfo Contact ID - Internal'].includes(col)
+    );
+    setAvailableColumns(cols);
+    
+    // Default selected columns
+    setSelectedColumns([
+      'Contact ID', 'Contact Name', 'First Name', 'Last Name', 'Email', 
+      'Phone', 'Direct Phone', 'Mobile', 'Company', 'Title',
+      'Mailing Street', 'Mailing City', 'Mailing State/Province', 'Mailing Zip/Postal Code'
+    ].filter(c => cols.includes(c)));
+  };
+  
+  // Handle franchise files upload
+  const handleFranchiseUpload = async (files: FileList) => {
+    const parsed: { name: string; data: FranchiseRecord[] }[] = [];
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      const data = await parseCSV<FranchiseRecord>(file);
+      // Extract franchise name from filename (remove extension and clean up)
+      const name = file.name.replace(/\.csv$/i, '').replace(/_/g, ' ');
+      parsed.push({ name, data });
+    }
+    setFranchiseFiles(parsed);
+  };
+  
+  // Process all data
+  const processData = async () => {
+    setStep("processing");
+    setProgress(0);
+    setStatusText("Initializing blender...");
+    
+    await new Promise(r => setTimeout(r, 500));
+    
+    // Create lookup maps
+    setStatusText("Creating aircraft lookup...");
+    setProgress(10);
+    const aircraftMap = new Map<string, AircraftRecord>();
+    aircraftData.forEach(a => aircraftMap.set(a.n_number, a));
+    
+    await new Promise(r => setTimeout(r, 300));
+    
+    setStatusText("Creating master contact lookup...");
+    setProgress(20);
+    const masterMap = new Map<string, MasterRecord>();
+    masterData.forEach(m => masterMap.set(m["Contact ID"], m));
+    
+    await new Promise(r => setTimeout(r, 300));
+    
+    // Process each franchise and collect all contacts
+    setStatusText("Extracting contacts from franchises...");
+    setProgress(30);
+    
+    const allContacts = new Map<string, ProcessedContact>();
+    
+    for (let i = 0; i < franchiseFiles.length; i++) {
+      const franchise = franchiseFiles[i];
+      setStatusText(`Processing ${franchise.name}...`);
+      setProgress(30 + (i / franchiseFiles.length) * 30);
+      
+      for (const record of franchise.data) {
+        // Find the flight count column (it varies by franchise)
+        const flightCountKey = Object.keys(record).find(k => 
+          k.includes('num_') && k.includes('_flights')
+        );
+        const flightCount = flightCountKey ? parseInt(record[flightCountKey]) || 0 : 0;
+        
+        // Skip contacts with 0 flights
+        if (flightCount === 0) continue;
+        
+        // Find airports column
+        const airportsKey = Object.keys(record).find(k => 
+          k.includes('_airports_hit')
+        );
+        const airports = airportsKey ? record[airportsKey] : '';
+        
+        const contactId = record.contact_id;
+        const registration = record.registration;
+        
+        // Get aircraft info
+        const aircraft = aircraftMap.get(registration);
+        
+        // Get master data
+        const master = masterMap.get(contactId);
+        
+        // Create or update contact record
+        const existingContact = allContacts.get(`${contactId}-${registration}`);
+        
+        if (existingContact) {
+          // Contact already seen - add this franchise to their list
+          if (!existingContact.originalFranchises.includes(franchise.name)) {
+            existingContact.originalFranchises.push(franchise.name);
+          }
+          // Update flight count if this franchise has higher
+          if (flightCount > existingContact.flight_count) {
+            existingContact.flight_count = flightCount;
+            existingContact.airports = airports;
+          }
+        } else {
+          // New contact
+          const contact: ProcessedContact = {
+            contact_id: contactId,
+            registration: registration,
+            flight_count: flightCount,
+            airports: airports,
+            brand: aircraft?.brand || '',
+            model: aircraft?.model || '',
+            category: aircraft?.category || '',
+            masterData: master ? { ...master } : {},
+            originalFranchises: [franchise.name],
+            assignedFranchise: franchise.name // Default assignment
+          };
+          allContacts.set(`${contactId}-${registration}`, contact);
+        }
+      }
+      
+      await new Promise(r => setTimeout(r, 100));
+    }
+    
+    // Now balance the distribution
+    setStatusText("Balancing franchise assignments...");
+    setProgress(70);
+    
+    const contactList = Array.from(allContacts.values());
+    
+    // Separate contested (multi-franchise) vs exclusive (single-franchise) contacts
+    const contested = contactList.filter(c => c.originalFranchises.length > 1);
+    const exclusive = contactList.filter(c => c.originalFranchises.length === 1);
+    
+    // Initialize franchise counts with exclusive contacts
+    const franchiseCounts = new Map<string, number>();
+    franchiseFiles.forEach(f => franchiseCounts.set(f.name, 0));
+    exclusive.forEach(c => {
+      const current = franchiseCounts.get(c.assignedFranchise) || 0;
+      franchiseCounts.set(c.assignedFranchise, current + 1);
+    });
+    
+    // Assign contested contacts to balance
+    contested.sort((a, b) => b.flight_count - a.flight_count); // Higher flight counts first
+    
+    for (const contact of contested) {
+      // Find which of this contact's franchises has the lowest count
+      let minFranchise = contact.originalFranchises[0];
+      let minCount = franchiseCounts.get(minFranchise) || 0;
+      
+      for (const franchise of contact.originalFranchises) {
+        const count = franchiseCounts.get(franchise) || 0;
+        if (count < minCount) {
+          minCount = count;
+          minFranchise = franchise;
+        }
+      }
+      
+      contact.assignedFranchise = minFranchise;
+      franchiseCounts.set(minFranchise, minCount + 1);
+    }
+    
+    await new Promise(r => setTimeout(r, 500));
+    
+    // Build final franchise data structure
+    setStatusText("Finalizing blend...");
+    setProgress(90);
+    
+    const finalFranchises: FranchiseData[] = franchiseFiles.map(f => ({
+      name: f.name,
+      fileName: f.name.replace(/ /g, '_') + '_blended.csv',
+      contacts: contactList.filter(c => c.assignedFranchise === f.name)
+    }));
+    
+    setFranchises(finalFranchises);
+    
+    await new Promise(r => setTimeout(r, 500));
+    
+    setStatusText("Blend complete!");
+    setProgress(100);
+    
+    await new Promise(r => setTimeout(r, 800));
+    
+    setStep("review");
+    setSelectedFranchise(finalFranchises[0]?.name || null);
+  };
+  
+  // Reassign a contact to a different franchise
+  const handleReassign = (contact: ProcessedContact, newFranchise: string) => {
+    setFranchises(prev => {
+      const updated = prev.map(f => ({
+        ...f,
+        contacts: f.name === contact.assignedFranchise 
+          ? f.contacts.filter(c => !(c.contact_id === contact.contact_id && c.registration === contact.registration))
+          : f.name === newFranchise
+            ? [...f.contacts, { ...contact, assignedFranchise: newFranchise }]
+            : f.contacts
+      }));
+      return updated;
+    });
+    setReassignContact(null);
+  };
+  
+  // Export single franchise
+  const exportFranchise = (franchise: FranchiseData) => {
+    const rows = franchise.contacts.map(c => {
+      const row: Record<string, string> = {
+        registration: c.registration,
+        flight_count: c.flight_count.toString(),
+        airports: c.airports,
+        brand: c.brand,
+        model: c.model,
+        category: c.category
+      };
+      
+      selectedColumns.forEach(col => {
+        row[col] = c.masterData[col] || '';
+      });
+      
+      return row;
+    });
+    
+    const csv = Papa.unparse(rows);
+    const blob = new Blob([csv], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = franchise.fileName;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+  
+  // Export all as ZIP
+  const exportAll = async () => {
+    const zip = new JSZip();
+    
+    franchises.forEach(franchise => {
+      const rows = franchise.contacts.map(c => {
+        const row: Record<string, string> = {
+          registration: c.registration,
+          flight_count: c.flight_count.toString(),
+          airports: c.airports,
+          brand: c.brand,
+          model: c.model,
+          category: c.category
+        };
+        
+        selectedColumns.forEach(col => {
+          row[col] = c.masterData[col] || '';
+        });
+        
+        return row;
+      });
+      
+      const csv = Papa.unparse(rows);
+      zip.file(franchise.fileName, csv);
+    });
+    
+    const blob = await zip.generateAsync({ type: 'blob' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'realclean_blended_lists.zip';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+  
+  // Check if ready to process
+  const canProcess = aircraftData.length > 0 && masterData.length > 0 && franchiseFiles.length > 0;
+  
+  // Stats
+  const totalContacts = useMemo(() => 
+    franchises.reduce((sum, f) => sum + f.contacts.length, 0), 
+    [franchises]
+  );
+  
+  const contestedCount = useMemo(() => 
+    franchises.reduce((sum, f) => 
+      sum + f.contacts.filter(c => c.originalFranchises.length > 1).length, 0
+    ),
+    [franchises]
+  );
+
+  return (
+    <main className="min-h-screen bg-[#0a0a0f] text-white">
+      {/* Custom Animations */}
+      <style jsx global>{`
+        @keyframes vibrate {
+          0%, 100% { transform: translateX(0); }
+          25% { transform: translateX(-2px); }
+          75% { transform: translateX(2px); }
+        }
+        @keyframes slosh {
+          0%, 100% { transform: skewX(0deg); }
+          25% { transform: skewX(2deg); }
+          75% { transform: skewX(-2deg); }
+        }
+        @keyframes bubble1 {
+          0%, 100% { transform: translateY(0); opacity: 0.4; }
+          50% { transform: translateY(-20px); opacity: 0.1; }
+        }
+        @keyframes bubble2 {
+          0%, 100% { transform: translateY(0); opacity: 0.3; }
+          50% { transform: translateY(-25px); opacity: 0.05; }
+        }
+        @keyframes bubble3 {
+          0%, 100% { transform: translateY(0); opacity: 0.35; }
+          50% { transform: translateY(-15px); opacity: 0.1; }
+        }
+        @keyframes shimmer {
+          0% { background-position: 200% 0; }
+          100% { background-position: -200% 0; }
+        }
+        .animate-\\[vibrate_0\\.1s_linear_infinite\\] {
+          animation: vibrate 0.1s linear infinite;
+        }
+        .animate-\\[slosh_0\\.5s_ease-in-out_infinite\\] {
+          animation: slosh 0.5s ease-in-out infinite;
+        }
+        .animate-\\[bubble1_1s_ease-in-out_infinite\\] {
+          animation: bubble1 1s ease-in-out infinite;
+        }
+        .animate-\\[bubble2_0\\.8s_ease-in-out_infinite\\] {
+          animation: bubble2 0.8s ease-in-out infinite;
+        }
+        .animate-\\[bubble3_1\\.2s_ease-in-out_infinite\\] {
+          animation: bubble3 1.2s ease-in-out infinite;
+        }
+        .animate-\\[bubble1_0\\.9s_ease-in-out_infinite\\] {
+          animation: bubble1 0.9s ease-in-out infinite;
+        }
+        .animate-\\[bubble2_1\\.1s_ease-in-out_infinite\\] {
+          animation: bubble2 1.1s ease-in-out infinite;
+        }
+        .animate-\\[shimmer_1s_linear_infinite\\] {
+          animation: shimmer 1s linear infinite;
+        }
+      `}</style>
+
+      {/* Header */}
+      <header className="border-b border-[#1a1a2e] bg-[#0f0f1a]/80 backdrop-blur-sm sticky top-0 z-50">
+        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <span className="text-3xl">🫧</span>
+            <div>
+              <h1 className="text-xl font-bold bg-gradient-to-r from-[#e94560] to-[#533483] bg-clip-text text-transparent">
+                RealClean Exclusivity Blender
+              </h1>
+              <p className="text-xs text-gray-500">FlightRadar List Generator</p>
+            </div>
+          </div>
+          
+          {step !== "upload" && step !== "processing" && (
+            <button
+              onClick={() => {
+                setStep("upload");
+                setFranchises([]);
+                setAircraftData([]);
+                setMasterData([]);
+                setFranchiseFiles([]);
+              }}
+              className="px-4 py-2 text-sm text-gray-400 hover:text-white transition-colors"
+            >
+              ← Start Over
+            </button>
+          )}
+        </div>
+      </header>
+
+      <div className="max-w-7xl mx-auto px-6 py-8">
+        {/* Upload Step */}
+        {step === "upload" && (
+          <div className="space-y-8">
+            <div className="text-center space-y-2">
+              <h2 className="text-3xl font-bold">Upload Your Data</h2>
+              <p className="text-gray-400">Upload your reference files and franchise CSVs to begin blending</p>
+            </div>
+            
+            <div className="grid md:grid-cols-3 gap-6">
+              <FileUpload
+                label="Aircraft Reference"
+                description="CSV with tail numbers, brands, models, and categories"
+                accept=".csv"
+                onUpload={handleAircraftUpload}
+                uploaded={aircraftData.length > 0}
+              />
+              
+              <FileUpload
+                label="Master Contact List"
+                description="CSV with all contact details keyed by Contact ID"
+                accept=".csv"
+                onUpload={handleMasterUpload}
+                uploaded={masterData.length > 0}
+              />
+              
+              <FileUpload
+                label="Franchise CSVs"
+                description="Multiple CSVs - one per franchise location"
+                accept=".csv"
+                onUpload={handleFranchiseUpload}
+                uploaded={franchiseFiles.length > 0}
+                multiple
+                fileCount={franchiseFiles.length}
+              />
+            </div>
+            
+            {/* Upload Summary */}
+            {(aircraftData.length > 0 || masterData.length > 0 || franchiseFiles.length > 0) && (
+              <div className="bg-[#16213e]/50 rounded-xl p-6 space-y-3">
+                <h3 className="font-semibold text-lg">Upload Summary</h3>
+                <div className="grid md:grid-cols-3 gap-4 text-sm">
+                  <div className="flex items-center gap-2">
+                    <span className={aircraftData.length > 0 ? 'text-green-400' : 'text-gray-500'}>
+                      {aircraftData.length > 0 ? '✓' : '○'}
+                    </span>
+                    <span className="text-gray-300">
+                      Aircraft Reference: {aircraftData.length.toLocaleString()} records
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className={masterData.length > 0 ? 'text-green-400' : 'text-gray-500'}>
+                      {masterData.length > 0 ? '✓' : '○'}
+                    </span>
+                    <span className="text-gray-300">
+                      Master List: {masterData.length.toLocaleString()} contacts
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className={franchiseFiles.length > 0 ? 'text-green-400' : 'text-gray-500'}>
+                      {franchiseFiles.length > 0 ? '✓' : '○'}
+                    </span>
+                    <span className="text-gray-300">
+                      Franchises: {franchiseFiles.length} files
+                    </span>
+                  </div>
+                </div>
+                
+                {franchiseFiles.length > 0 && (
+                  <div className="flex flex-wrap gap-2 mt-3">
+                    {franchiseFiles.map(f => (
+                      <span key={f.name} className="px-3 py-1 bg-[#533483]/30 rounded-full text-xs text-[#e94560]">
+                        {f.name}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            
+            {/* Process Button */}
+            <div className="flex justify-center">
+              <button
+                onClick={processData}
+                disabled={!canProcess}
+                className={`px-8 py-4 rounded-xl font-bold text-lg transition-all duration-300 
+                  ${canProcess 
+                    ? 'bg-gradient-to-r from-[#e94560] to-[#533483] hover:opacity-90 hover:scale-105 shadow-lg shadow-[#e94560]/25' 
+                    : 'bg-gray-700 text-gray-500 cursor-not-allowed'}`}
+              >
+                🫧 Start Blending
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Processing Step */}
+        {step === "processing" && (
+          <BlenderAnimation progress={progress} statusText={statusText} />
+        )}
+
+        {/* Review Step */}
+        {step === "review" && (
+          <div className="space-y-6">
+            {/* Stats Bar */}
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              <div className="bg-[#16213e] rounded-xl p-4">
+                <p className="text-gray-400 text-sm">Total Contacts</p>
+                <p className="text-2xl font-bold text-white">{totalContacts.toLocaleString()}</p>
+              </div>
+              <div className="bg-[#16213e] rounded-xl p-4">
+                <p className="text-gray-400 text-sm">Franchises</p>
+                <p className="text-2xl font-bold text-white">{franchises.length}</p>
+              </div>
+              <div className="bg-[#16213e] rounded-xl p-4">
+                <p className="text-gray-400 text-sm">Contested (Rebalanced)</p>
+                <p className="text-2xl font-bold text-[#e94560]">{contestedCount.toLocaleString()}</p>
+              </div>
+              <div className="bg-[#16213e] rounded-xl p-4">
+                <p className="text-gray-400 text-sm">Avg per Franchise</p>
+                <p className="text-2xl font-bold text-white">
+                  {franchises.length > 0 ? Math.round(totalContacts / franchises.length).toLocaleString() : 0}
+                </p>
+              </div>
+            </div>
+
+            {/* Column Picker */}
+            <div className="bg-[#16213e]/50 rounded-xl p-6">
+              <h3 className="font-semibold mb-4 flex items-center gap-2">
+                <span>📋</span> Output Columns
+                <span className="text-sm text-gray-400 font-normal">
+                  ({selectedColumns.length} selected)
+                </span>
+              </h3>
+              <div className="flex flex-wrap gap-2 max-h-40 overflow-y-auto">
+                {availableColumns.map(col => (
+                  <button
+                    key={col}
+                    onClick={() => {
+                      setSelectedColumns(prev => 
+                        prev.includes(col) 
+                          ? prev.filter(c => c !== col)
+                          : [...prev, col]
+                      );
+                    }}
+                    className={`px-3 py-1 rounded-full text-xs transition-all
+                      ${selectedColumns.includes(col)
+                        ? 'bg-[#e94560] text-white'
+                        : 'bg-[#1a1a2e] text-gray-400 hover:text-white'}`}
+                  >
+                    {col}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Franchise Tabs & Table */}
+            <div className="bg-[#16213e]/30 rounded-xl overflow-hidden">
+              {/* Tabs */}
+              <div className="flex overflow-x-auto border-b border-[#1a1a2e]">
+                {franchises.map(f => (
+                  <button
+                    key={f.name}
+                    onClick={() => setSelectedFranchise(f.name)}
+                    className={`px-6 py-4 text-sm font-medium whitespace-nowrap transition-colors
+                      ${selectedFranchise === f.name
+                        ? 'bg-[#1a1a2e] text-[#e94560] border-b-2 border-[#e94560]'
+                        : 'text-gray-400 hover:text-white hover:bg-[#1a1a2e]/50'}`}
+                  >
+                    {f.name}
+                    <span className="ml-2 px-2 py-0.5 bg-[#533483]/30 rounded-full text-xs">
+                      {f.contacts.length}
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              {/* Table */}
+              {selectedFranchise && (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead className="bg-[#1a1a2e]">
+                      <tr>
+                        <th className="px-4 py-3 text-left text-gray-400 font-medium">Contact</th>
+                        <th className="px-4 py-3 text-left text-gray-400 font-medium">Company</th>
+                        <th className="px-4 py-3 text-left text-gray-400 font-medium">Registration</th>
+                        <th className="px-4 py-3 text-left text-gray-400 font-medium">Aircraft</th>
+                        <th className="px-4 py-3 text-left text-gray-400 font-medium">Flights</th>
+                        <th className="px-4 py-3 text-left text-gray-400 font-medium">Contested</th>
+                        <th className="px-4 py-3 text-left text-gray-400 font-medium">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#1a1a2e]">
+                      {franchises
+                        .find(f => f.name === selectedFranchise)
+                        ?.contacts.slice(0, 100)
+                        .map((contact, idx) => (
+                          <tr key={`${contact.contact_id}-${contact.registration}-${idx}`} className="hover:bg-[#1a1a2e]/50">
+                            <td className="px-4 py-3">
+                              <div>
+                                <p className="text-white font-medium">
+                                  {contact.masterData["Contact Name"] || `${contact.masterData["First Name"] || ''} ${contact.masterData["Last Name"] || ''}`.trim() || "Unknown"}
+                                </p>
+                                <p className="text-gray-500 text-xs">{contact.masterData["Email"] || ""}</p>
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 text-gray-300">
+                              {contact.masterData["Company"] || "—"}
+                            </td>
+                            <td className="px-4 py-3 font-mono text-[#e94560]">
+                              {contact.registration}
+                            </td>
+                            <td className="px-4 py-3">
+                              <div>
+                                <p className="text-white">{contact.brand} {contact.model}</p>
+                                <p className="text-gray-500 text-xs">{contact.category}</p>
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 text-white font-medium">
+                              {contact.flight_count}
+                            </td>
+                            <td className="px-4 py-3">
+                              {contact.originalFranchises.length > 1 ? (
+                                <span className="px-2 py-1 bg-[#e94560]/20 text-[#e94560] rounded text-xs">
+                                  {contact.originalFranchises.length} locations
+                                </span>
+                              ) : (
+                                <span className="text-gray-500">—</span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3">
+                              {contact.originalFranchises.length > 1 && (
+                                <button
+                                  onClick={() => setReassignContact(contact)}
+                                  className="text-[#533483] hover:text-[#e94560] text-xs font-medium"
+                                >
+                                  Reassign
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                  
+                  {(franchises.find(f => f.name === selectedFranchise)?.contacts.length || 0) > 100 && (
+                    <div className="px-4 py-3 text-center text-gray-400 text-sm bg-[#1a1a2e]/50">
+                      Showing 100 of {franchises.find(f => f.name === selectedFranchise)?.contacts.length.toLocaleString()} contacts
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Export Buttons */}
+            <div className="flex flex-wrap gap-4 justify-center">
+              <button
+                onClick={exportAll}
+                className="px-8 py-4 bg-gradient-to-r from-[#e94560] to-[#533483] rounded-xl font-bold hover:opacity-90 transition-opacity shadow-lg shadow-[#e94560]/25"
+              >
+                📦 Download All as ZIP
+              </button>
+              
+              {selectedFranchise && (
+                <button
+                  onClick={() => {
+                    const franchise = franchises.find(f => f.name === selectedFranchise);
+                    if (franchise) exportFranchise(franchise);
+                  }}
+                  className="px-8 py-4 bg-[#16213e] border border-[#533483] rounded-xl font-bold hover:bg-[#1a1a2e] transition-colors"
+                >
+                  📄 Download {selectedFranchise} CSV
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Reassign Modal */}
+      {reassignContact && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
+          <div className="bg-[#16213e] rounded-xl p-6 max-w-md w-full space-y-4">
+            <h3 className="text-lg font-bold">Reassign Contact</h3>
+            <p className="text-gray-400 text-sm">
+              <span className="text-white font-medium">
+                {reassignContact.masterData["Contact Name"] || "This contact"}
+              </span>
+              {" "}appears in {reassignContact.originalFranchises.length} franchise territories. 
+              Select where to assign them:
+            </p>
+            
+            <div className="space-y-2">
+              {reassignContact.originalFranchises.map(franchise => (
+                <button
+                  key={franchise}
+                  onClick={() => handleReassign(reassignContact, franchise)}
+                  className={`w-full px-4 py-3 rounded-lg text-left transition-colors
+                    ${franchise === reassignContact.assignedFranchise
+                      ? 'bg-[#e94560] text-white'
+                      : 'bg-[#1a1a2e] text-gray-300 hover:bg-[#533483]/30'}`}
+                >
+                  {franchise}
+                  {franchise === reassignContact.assignedFranchise && (
+                    <span className="float-right">✓ Current</span>
+                  )}
+                </button>
+              ))}
+            </div>
+            
+            <button
+              onClick={() => setReassignContact(null)}
+              className="w-full px-4 py-2 text-gray-400 hover:text-white transition-colors"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}
