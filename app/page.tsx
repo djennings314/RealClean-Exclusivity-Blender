@@ -295,14 +295,20 @@ export default function Home() {
     setStatusText("Creating aircraft lookup...");
     setProgress(10);
     const aircraftMap = new Map<string, AircraftRecord>();
-    aircraftData.forEach(a => aircraftMap.set(a.n_number, a));
+    aircraftData.forEach(a => {
+      const nNumber = a.n_number?.trim();
+      if (nNumber) aircraftMap.set(nNumber, a);
+    });
     
     await new Promise(r => setTimeout(r, 300));
     
     setStatusText("Creating master contact lookup...");
     setProgress(20);
     const masterMap = new Map<string, MasterRecord>();
-    masterData.forEach(m => masterMap.set(m["Contact ID"], m));
+    masterData.forEach(m => {
+      const id = m["Contact ID"]?.trim();
+      if (id) masterMap.set(id, m);
+    });
     
     await new Promise(r => setTimeout(r, 300));
     
@@ -310,7 +316,16 @@ export default function Home() {
     setStatusText("Extracting contacts from franchises...");
     setProgress(30);
     
+    // Helper to create dedup key from master data
+    const createDedupKey = (master: MasterRecord | undefined): string => {
+      if (!master) return '';
+      const name = (master["Contact Name"] || `${master["First Name"] || ''} ${master["Last Name"] || ''}`).trim().toLowerCase();
+      const street = (master["Mailing Street"] || '').trim().toLowerCase();
+      return `${name}|${street}`;
+    };
+    
     // First pass: collect all aircraft per contact per franchise
+    // Use dedup key (name+street) to merge duplicate CRM records
     const contactAircraftMap = new Map<string, {
       contact_id: string;
       aircraft: { registration: string; flight_count: number; airports: string; brand: string; model: string; category: string }[];
@@ -339,8 +354,11 @@ export default function Home() {
         );
         const airports = airportsKey ? record[airportsKey] : '';
         
-        const contactId = record.contact_id;
-        const registration = record.registration;
+        const contactId = record.contact_id?.trim();
+        const registration = record.registration?.trim();
+        
+        // Skip if no contact ID
+        if (!contactId) continue;
         
         // Get aircraft info
         const aircraft = aircraftMap.get(registration);
@@ -348,8 +366,11 @@ export default function Home() {
         // Get master data
         const master = masterMap.get(contactId);
         
+        // Create dedup key - use name+street if available, fallback to contact_id
+        const dedupKey = createDedupKey(master) || contactId;
+        
         // Get or create contact entry
-        let contactEntry = contactAircraftMap.get(contactId);
+        let contactEntry = contactAircraftMap.get(dedupKey);
         if (!contactEntry) {
           contactEntry = {
             contact_id: contactId,
@@ -357,7 +378,10 @@ export default function Home() {
             franchises: new Set(),
             masterData: master ? { ...master } : {}
           };
-          contactAircraftMap.set(contactId, contactEntry);
+          contactAircraftMap.set(dedupKey, contactEntry);
+        } else if (master && Object.keys(contactEntry.masterData).length === 0) {
+          // If existing entry has no master data but this one does, use it
+          contactEntry.masterData = { ...master };
         }
         
         // Add franchise
