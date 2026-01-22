@@ -316,6 +316,19 @@ export default function Home() {
     setStatusText("Extracting contacts from franchises...");
     setProgress(30);
     
+    // Create registration -> Contact ID lookup from aircraft reference
+    const registrationToContactId = new Map<string, string>();
+    aircraftData.forEach(a => {
+      const reg = a.n_number?.trim();
+      const contactId = a["Contact ID"]?.trim();
+      if (reg && contactId) {
+        // If multiple contact IDs for same registration, keep first (or could keep all)
+        if (!registrationToContactId.has(reg)) {
+          registrationToContactId.set(reg, contactId);
+        }
+      }
+    });
+    
     // Helper to create dedup key from master data
     const createDedupKey = (master: MasterRecord | undefined): string => {
       if (!master) return '';
@@ -354,10 +367,15 @@ export default function Home() {
         );
         const airports = airportsKey ? record[airportsKey] : '';
         
-        const contactId = record.contact_id?.trim();
         const registration = record.registration?.trim();
         
-        // Skip if no contact ID
+        // Skip if no registration
+        if (!registration) continue;
+        
+        // Look up Contact ID from aircraft reference (by registration)
+        const contactId = registrationToContactId.get(registration) || record.contact_id?.trim();
+        
+        // Skip if still no contact ID
         if (!contactId) continue;
         
         // Get aircraft info
@@ -382,6 +400,7 @@ export default function Home() {
         } else if (master && Object.keys(contactEntry.masterData).length === 0) {
           // If existing entry has no master data but this one does, use it
           contactEntry.masterData = { ...master };
+          contactEntry.contact_id = contactId;
         }
         
         // Add franchise
