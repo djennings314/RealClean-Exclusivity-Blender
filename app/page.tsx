@@ -492,6 +492,10 @@ export default function Home() {
     // Use list balancing only as a tiebreaker
     contested.sort((a, b) => b.total_flights - a.total_flights); // Higher total flights first
     
+    // Assign contested contacts based on HIGHEST FLIGHT COUNT for that contact
+    // Use list balancing only as a tiebreaker
+    contested.sort((a, b) => b.total_flights - a.total_flights); // Higher total flights first
+    
     for (const contact of contested) {
       // Find the franchise where this contact has the MOST flights
       let bestFranchise = contact.originalFranchises[0];
@@ -499,6 +503,7 @@ export default function Home() {
       
       for (const franchise of contact.originalFranchises) {
         const flightCount = contact.franchiseFlightCounts.get(franchise) || 0;
+        
         if (flightCount > bestFlightCount) {
           bestFlightCount = flightCount;
           bestFranchise = franchise;
