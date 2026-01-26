@@ -235,13 +235,38 @@ export default function Home() {
   const [selectedFranchise, setSelectedFranchise] = useState<string | null>(null);
   const [reassignContact, setReassignContact] = useState<ProcessedContact | null>(null);
   
-  // Parse CSV file
+  // Sanitize string values - remove newlines, control characters, and excessive whitespace
+  const sanitizeValue = (value: unknown): string => {
+    if (typeof value !== 'string') return String(value ?? '');
+    return value
+      .replace(/[\r\n]+/g, ' ')  // Replace newlines with space
+      .replace(/[\x00-\x1F\x7F]/g, '') // Remove control characters
+      .replace(/\s+/g, ' ')  // Collapse multiple spaces
+      .trim();
+  };
+  
+  // Sanitize all string values in a record
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const sanitizeRecord = <T,>(record: T): T => {
+    if (typeof record !== 'object' || record === null) return record;
+    const sanitized: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(record as Record<string, unknown>)) {
+      sanitized[key] = typeof value === 'string' ? sanitizeValue(value) : value;
+    }
+    return sanitized as T;
+  };
+  
+  // Parse CSV file with sanitization
   const parseCSV = <T,>(file: File): Promise<T[]> => {
     return new Promise((resolve, reject) => {
       Papa.parse(file, {
         header: true,
         skipEmptyLines: true,
-        complete: (results) => resolve(results.data as T[]),
+        complete: (results) => {
+          // Sanitize all records
+          const sanitizedData = (results.data as T[]).map(record => sanitizeRecord(record));
+          resolve(sanitizedData);
+        },
         error: (error) => reject(error)
       });
     });
@@ -562,6 +587,7 @@ export default function Home() {
     
     for (const contact of contactList) {
       const franchiseAircraft = contact.franchiseAircraftData.get(contact.assignedFranchise);
+      
       if (franchiseAircraft && franchiseAircraft.length > 0) {
         // Sort by flight count within the assigned franchise
         franchiseAircraft.sort((a, b) => b.flight_count - a.flight_count);
