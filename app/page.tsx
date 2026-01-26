@@ -40,6 +40,7 @@ interface ProcessedContact {
   all_aircraft_details: string;
   masterData: Record<string, string>;
   originalFranchises: string[];
+  franchiseFlightCounts: Map<string, number>; // Track flights per franchise for assignment
   assignedFranchise: string;
 }
 
@@ -343,6 +344,7 @@ export default function Home() {
       contact_id: string;
       aircraft: { registration: string; flight_count: number; airports: string; brand: string; model: string; category: string }[];
       franchises: Set<string>;
+      franchiseFlightCounts: Map<string, number>; // Track total flights per franchise
       masterData: Record<string, string>;
     }>();
     
@@ -394,6 +396,7 @@ export default function Home() {
             contact_id: contactId,
             aircraft: [],
             franchises: new Set(),
+            franchiseFlightCounts: new Map(),
             masterData: master ? { ...master } : {}
           };
           contactAircraftMap.set(dedupKey, contactEntry);
@@ -405,6 +408,10 @@ export default function Home() {
         
         // Add franchise
         contactEntry.franchises.add(franchise.name);
+        
+        // Track flight count for this franchise
+        const currentFranchiseFlights = contactEntry.franchiseFlightCounts.get(franchise.name) || 0;
+        contactEntry.franchiseFlightCounts.set(franchise.name, currentFranchiseFlights + flightCount);
         
         // Check if we already have this aircraft for this contact
         const existingAircraft = contactEntry.aircraft.find(a => a.registration === registration);
@@ -456,6 +463,7 @@ export default function Home() {
         all_aircraft_details: allAircraftDetails,
         masterData: entry.masterData,
         originalFranchises: Array.from(entry.franchises),
+        franchiseFlightCounts: entry.franchiseFlightCounts,
         assignedFranchise: Array.from(entry.franchises)[0] // Default to first
       };
       
@@ -480,24 +488,33 @@ export default function Home() {
       franchiseCounts.set(c.assignedFranchise, current + 1);
     });
     
-    // Assign contested contacts to balance
-    contested.sort((a, b) => b.flight_count - a.flight_count); // Higher flight counts first
+    // Assign contested contacts based on HIGHEST FLIGHT COUNT for that contact
+    // Use list balancing only as a tiebreaker
+    contested.sort((a, b) => b.total_flights - a.total_flights); // Higher total flights first
     
     for (const contact of contested) {
-      // Find which of this contact's franchises has the lowest count
-      let minFranchise = contact.originalFranchises[0];
-      let minCount = franchiseCounts.get(minFranchise) || 0;
+      // Find the franchise where this contact has the MOST flights
+      let bestFranchise = contact.originalFranchises[0];
+      let bestFlightCount = contact.franchiseFlightCounts.get(bestFranchise) || 0;
       
       for (const franchise of contact.originalFranchises) {
-        const count = franchiseCounts.get(franchise) || 0;
-        if (count < minCount) {
-          minCount = count;
-          minFranchise = franchise;
+        const flightCount = contact.franchiseFlightCounts.get(franchise) || 0;
+        if (flightCount > bestFlightCount) {
+          bestFlightCount = flightCount;
+          bestFranchise = franchise;
+        } else if (flightCount === bestFlightCount) {
+          // Tiebreaker: use the franchise with fewer contacts for balance
+          const currentBestCount = franchiseCounts.get(bestFranchise) || 0;
+          const thisCount = franchiseCounts.get(franchise) || 0;
+          if (thisCount < currentBestCount) {
+            bestFranchise = franchise;
+          }
         }
       }
       
-      contact.assignedFranchise = minFranchise;
-      franchiseCounts.set(minFranchise, minCount + 1);
+      contact.assignedFranchise = bestFranchise;
+      const currentCount = franchiseCounts.get(bestFranchise) || 0;
+      franchiseCounts.set(bestFranchise, currentCount + 1);
     }
     
     await new Promise(r => setTimeout(r, 500));
