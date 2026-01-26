@@ -463,9 +463,9 @@ export default function Home() {
             registration,
             flight_count: flightCount,
             airports,
-            brand: aircraft?.brand || '',
-            model: aircraft?.model || '',
-            category: aircraft?.category || ''
+            brand: (aircraft?.brand || '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim(),
+            model: (aircraft?.model || '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim(),
+            category: (aircraft?.category || '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim()
           });
         }
         
@@ -482,9 +482,9 @@ export default function Home() {
             registration,
             flight_count: flightCount,
             airports,
-            brand: aircraft?.brand || '',
-            model: aircraft?.model || '',
-            category: aircraft?.category || ''
+            brand: (aircraft?.brand || '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim(),
+            model: (aircraft?.model || '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim(),
+            category: (aircraft?.category || '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim()
           });
         }
       }
@@ -502,7 +502,12 @@ export default function Home() {
       const primary = entry.aircraft[0];
       const totalFlights = entry.aircraft.reduce((sum, a) => sum + a.flight_count, 0);
       const allRegistrations = entry.aircraft.map(a => a.registration).join(', ');
-      const allAircraftDetails = entry.aircraft.map(a => `${a.registration} (${a.brand} ${a.model})`).join(', ');
+      // Sanitize brand/model when building details string to catch any remaining newlines
+      const allAircraftDetails = entry.aircraft.map(a => {
+        const brand = (a.brand || '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+        const model = (a.model || '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+        return `${a.registration} (${brand} ${model})`.trim();
+      }).join(', ');
       
       // Use first franchise's primary as placeholder - will be updated after assignment
       const contact: ProcessedContact = {
@@ -545,31 +550,60 @@ export default function Home() {
       franchiseCounts.set(c.assignedFranchise, current + 1);
     });
     
-    // Assign contested contacts based on HIGHEST FLIGHT COUNT for that contact
-    // Use list balancing only as a tiebreaker
-    contested.sort((a, b) => b.total_flights - a.total_flights); // Higher total flights first
+    // MINIMUM THRESHOLD: All franchises should have at least this many contacts
+    const MINIMUM_CONTACTS_PER_FRANCHISE = 250;
     
-    // Assign contested contacts based on HIGHEST FLIGHT COUNT for that contact
-    // Use list balancing only as a tiebreaker
+    // Assign contested contacts with minimum threshold balancing
+    // Priority 1: Fill franchises below minimum threshold
+    // Priority 2: Assign by highest flight count (once all at minimum)
     contested.sort((a, b) => b.total_flights - a.total_flights); // Higher total flights first
     
     for (const contact of contested) {
-      // Find the franchise where this contact has the MOST flights
-      let bestFranchise = contact.originalFranchises[0];
-      let bestFlightCount = contact.franchiseFlightCounts.get(bestFranchise) || 0;
+      // Check if any of this contact's franchises are below the minimum
+      const franchisesBelowMin = contact.originalFranchises.filter(f => 
+        (franchiseCounts.get(f) || 0) < MINIMUM_CONTACTS_PER_FRANCHISE
+      );
       
-      for (const franchise of contact.originalFranchises) {
-        const flightCount = contact.franchiseFlightCounts.get(franchise) || 0;
+      let bestFranchise: string;
+      
+      if (franchisesBelowMin.length > 0) {
+        // PRIORITY 1: Assign to a franchise below minimum
+        // Among those below minimum, pick the one with highest flight count for this contact
+        bestFranchise = franchisesBelowMin[0];
+        let bestFlightCount = contact.franchiseFlightCounts.get(bestFranchise) || 0;
         
-        if (flightCount > bestFlightCount) {
-          bestFlightCount = flightCount;
-          bestFranchise = franchise;
-        } else if (flightCount === bestFlightCount) {
-          // Tiebreaker: use the franchise with fewer contacts for balance
-          const currentBestCount = franchiseCounts.get(bestFranchise) || 0;
-          const thisCount = franchiseCounts.get(franchise) || 0;
-          if (thisCount < currentBestCount) {
+        for (const franchise of franchisesBelowMin) {
+          const flightCount = contact.franchiseFlightCounts.get(franchise) || 0;
+          const currentCount = franchiseCounts.get(franchise) || 0;
+          const bestCurrentCount = franchiseCounts.get(bestFranchise) || 0;
+          
+          if (flightCount > bestFlightCount) {
+            // Higher flight count wins
+            bestFlightCount = flightCount;
             bestFranchise = franchise;
+          } else if (flightCount === bestFlightCount && currentCount < bestCurrentCount) {
+            // Tiebreaker: fewer contacts
+            bestFranchise = franchise;
+          }
+        }
+      } else {
+        // PRIORITY 2: All franchises at minimum, assign by highest flight count
+        bestFranchise = contact.originalFranchises[0];
+        let bestFlightCount = contact.franchiseFlightCounts.get(bestFranchise) || 0;
+        
+        for (const franchise of contact.originalFranchises) {
+          const flightCount = contact.franchiseFlightCounts.get(franchise) || 0;
+          
+          if (flightCount > bestFlightCount) {
+            bestFlightCount = flightCount;
+            bestFranchise = franchise;
+          } else if (flightCount === bestFlightCount) {
+            // Tiebreaker: use the franchise with fewer contacts for balance
+            const currentBestCount = franchiseCounts.get(bestFranchise) || 0;
+            const thisCount = franchiseCounts.get(franchise) || 0;
+            if (thisCount < currentBestCount) {
+              bestFranchise = franchise;
+            }
           }
         }
       }
