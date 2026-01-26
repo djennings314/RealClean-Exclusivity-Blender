@@ -26,7 +26,7 @@ interface MasterRecord {
 
 interface ProcessedContact {
   contact_id: string;
-  // Primary aircraft (most flights)
+  // Primary aircraft (most flights TO ASSIGNED FRANCHISE)
   registration: string;
   flight_count: number;
   airports: string;
@@ -41,6 +41,7 @@ interface ProcessedContact {
   masterData: Record<string, string>;
   originalFranchises: string[];
   franchiseFlightCounts: Map<string, number>; // Track flights per franchise for assignment
+  franchiseAircraftData: Map<string, { registration: string; flight_count: number; airports: string; brand: string; model: string; category: string }[]>; // Aircraft data per franchise
   assignedFranchise: string;
 }
 
@@ -345,6 +346,8 @@ export default function Home() {
       aircraft: { registration: string; flight_count: number; airports: string; brand: string; model: string; category: string }[];
       franchises: Set<string>;
       franchiseFlightCounts: Map<string, number>; // Track total flights per franchise
+      // Track aircraft data PER FRANCHISE for primary selection
+      franchiseAircraftData: Map<string, { registration: string; flight_count: number; airports: string; brand: string; model: string; category: string }[]>;
       masterData: Record<string, string>;
     }>();
     
@@ -397,6 +400,7 @@ export default function Home() {
             aircraft: [],
             franchises: new Set(),
             franchiseFlightCounts: new Map(),
+            franchiseAircraftData: new Map(),
             masterData: master ? { ...master } : {}
           };
           contactAircraftMap.set(dedupKey, contactEntry);
@@ -413,16 +417,42 @@ export default function Home() {
         const currentFranchiseFlights = contactEntry.franchiseFlightCounts.get(franchise.name) || 0;
         contactEntry.franchiseFlightCounts.set(franchise.name, currentFranchiseFlights + flightCount);
         
-        // Check if we already have this aircraft for this contact
+        // Track aircraft data for this specific franchise
+        let franchiseAircraft = contactEntry.franchiseAircraftData.get(franchise.name);
+        if (!franchiseAircraft) {
+          franchiseAircraft = [];
+          contactEntry.franchiseAircraftData.set(franchise.name, franchiseAircraft);
+        }
+        
+        // Check if we already have this aircraft for this franchise
+        const existingFranchiseAircraft = franchiseAircraft.find(a => a.registration === registration);
+        if (existingFranchiseAircraft) {
+          // Aggregate flights and airports for same aircraft in same franchise
+          existingFranchiseAircraft.flight_count += flightCount;
+          // Merge airports
+          const existingAirports = new Set(existingFranchiseAircraft.airports.split(',').map(a => a.trim()).filter(a => a));
+          airports.split(',').map(a => a.trim()).filter(a => a).forEach(a => existingAirports.add(a));
+          existingFranchiseAircraft.airports = Array.from(existingAirports).join(',');
+        } else {
+          franchiseAircraft.push({
+            registration,
+            flight_count: flightCount,
+            airports,
+            brand: aircraft?.brand || '',
+            model: aircraft?.model || '',
+            category: aircraft?.category || ''
+          });
+        }
+        
+        // Also track overall aircraft (for total counts display)
         const existingAircraft = contactEntry.aircraft.find(a => a.registration === registration);
         if (existingAircraft) {
-          // Update if this franchise has higher flight count
-          if (flightCount > existingAircraft.flight_count) {
-            existingAircraft.flight_count = flightCount;
-            existingAircraft.airports = airports;
-          }
+          existingAircraft.flight_count += flightCount;
+          // Merge airports
+          const existingAirports = new Set(existingAircraft.airports.split(',').map(a => a.trim()).filter(a => a));
+          airports.split(',').map(a => a.trim()).filter(a => a).forEach(a => existingAirports.add(a));
+          existingAircraft.airports = Array.from(existingAirports).join(',');
         } else {
-          // Add new aircraft
           contactEntry.aircraft.push({
             registration,
             flight_count: flightCount,
@@ -441,7 +471,7 @@ export default function Home() {
     const allContacts = new Map<string, ProcessedContact>();
     
     for (const [contactId, entry] of contactAircraftMap) {
-      // Sort aircraft by flight count descending
+      // Sort aircraft by flight count descending (overall)
       entry.aircraft.sort((a, b) => b.flight_count - a.flight_count);
       
       const primary = entry.aircraft[0];
@@ -449,6 +479,7 @@ export default function Home() {
       const allRegistrations = entry.aircraft.map(a => a.registration).join(', ');
       const allAircraftDetails = entry.aircraft.map(a => `${a.registration} (${a.brand} ${a.model})`).join(', ');
       
+      // Use first franchise's primary as placeholder - will be updated after assignment
       const contact: ProcessedContact = {
         contact_id: contactId,
         registration: primary.registration,
@@ -464,6 +495,7 @@ export default function Home() {
         masterData: entry.masterData,
         originalFranchises: Array.from(entry.franchises),
         franchiseFlightCounts: entry.franchiseFlightCounts,
+        franchiseAircraftData: entry.franchiseAircraftData,
         assignedFranchise: Array.from(entry.franchises)[0] // Default to first
       };
       
@@ -523,6 +555,27 @@ export default function Home() {
     }
     
     await new Promise(r => setTimeout(r, 500));
+    
+    // Update primary aircraft/airports for each contact based on their ASSIGNED franchise
+    setStatusText("Updating primary aircraft data...");
+    setProgress(85);
+    
+    for (const contact of contactList) {
+      const franchiseAircraft = contact.franchiseAircraftData.get(contact.assignedFranchise);
+      if (franchiseAircraft && franchiseAircraft.length > 0) {
+        // Sort by flight count within the assigned franchise
+        franchiseAircraft.sort((a, b) => b.flight_count - a.flight_count);
+        const primary = franchiseAircraft[0];
+        
+        // Update contact's primary aircraft to reflect the assigned franchise
+        contact.registration = primary.registration;
+        contact.flight_count = primary.flight_count;
+        contact.airports = primary.airports;
+        contact.brand = primary.brand;
+        contact.model = primary.model;
+        contact.category = primary.category;
+      }
+    }
     
     // Build final franchise data structure
     setStatusText("Finalizing blend...");
