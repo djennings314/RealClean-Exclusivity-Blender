@@ -356,16 +356,156 @@ export default function Home() {
       }
     });
     
-    // Helper to create dedup key from master data
+    // Helper to normalize name for deduplication
+    const normalizeName = (master: MasterRecord | undefined): string => {
+      if (!master) return '';
+      return (master["Contact Name"] || `${master["First Name"] || ''} ${master["Last Name"] || ''}`).trim().toLowerCase().replace(/\s+/g, ' ');
+    };
+    
+    // Helper to normalize phone number (strip all non-digits)
+    const normalizePhone = (phone: string | undefined): string => {
+      if (!phone) return '';
+      const digits = phone.replace(/\D/g, '');
+      // Return last 10 digits to handle country codes
+      return digits.length >= 10 ? digits.slice(-10) : digits;
+    };
+    
+    // Helper to normalize email
+    const normalizeEmail = (email: string | undefined): string => {
+      if (!email || email === '*') return '';
+      return email.trim().toLowerCase();
+    };
+    
+    // Helper to normalize address for comparison
+    const normalizeAddress = (street: string | undefined): string => {
+      if (!street) return '';
+      return street.trim().toLowerCase()
+        // Standardize directionals
+        .replace(/\bnorth\b/gi, 'n').replace(/\bsouth\b/gi, 's')
+        .replace(/\beast\b/gi, 'e').replace(/\bwest\b/gi, 'w')
+        .replace(/\bne\b/gi, 'ne').replace(/\bnw\b/gi, 'nw')
+        .replace(/\bse\b/gi, 'se').replace(/\bsw\b/gi, 'sw')
+        // Standardize street types
+        .replace(/\bstreet\b/gi, 'st').replace(/\bavenue\b/gi, 'ave')
+        .replace(/\bdrive\b/gi, 'dr').replace(/\broad\b/gi, 'rd')
+        .replace(/\bboulevard\b/gi, 'blvd').replace(/\blane\b/gi, 'ln')
+        .replace(/\bcourt\b/gi, 'ct').replace(/\bcircle\b/gi, 'cir')
+        .replace(/\bplace\b/gi, 'pl').replace(/\bsuite\b/gi, 'ste')
+        // Remove extra spaces, commas, periods
+        .replace(/[.,]/g, '').replace(/\s+/g, ' ').trim();
+    };
+    
+    // Multi-tier dedup key creation - uses best available identifiers
+    // Priority: 1) Name+Email, 2) Name+AnyPhone, 3) Name+NormalizedAddress, 4) Name only
     const createDedupKey = (master: MasterRecord | undefined): string => {
       if (!master) return '';
-      const name = (master["Contact Name"] || `${master["First Name"] || ''} ${master["Last Name"] || ''}`).trim().toLowerCase();
-      const street = (master["Mailing Street"] || '').trim().toLowerCase();
-      return `${name}|${street}`;
+      
+      const name = normalizeName(master);
+      if (!name) return '';
+      
+      // Priority 1: Name + Email (most reliable)
+      const email = normalizeEmail(master["Email"]);
+      if (email) {
+        return `email:${name}|${email}`;
+      }
+      
+      // Priority 2: Name + Any Phone (check all phone fields, use first valid one)
+      // All phone numbers normalize to same key type to handle cases where
+      // the same number appears in different fields across records
+      const mobile = normalizePhone(master["Mobile"]);
+      const directPhone = normalizePhone(master["Direct Phone"]);
+      const phone = normalizePhone(master["Phone"]);
+      const anyPhone = [mobile, directPhone, phone].find(p => p && p.length >= 10);
+      if (anyPhone) {
+        return `phone:${name}|${anyPhone}`;
+      }
+      
+      // Priority 3: Name + Normalized Address (handles variations like "NE" vs no directional)
+      const street = normalizeAddress(master["Mailing Street"]);
+      if (street) {
+        return `addr:${name}|${street}`;
+      }
+      
+      // Fallback: Just name (will merge contacts with exact same name but no other matching identifiers)
+      // This may over-merge people with common names, but it's better than duplicates
+      return `name:${name}`;
+    };
+    
+    // Create a reverse lookup to find existing entries by alternative keys
+    // This handles cases where one record has email and another has phone
+    const dedupKeyAliases = new Map<string, string>(); // Maps alternative keys to primary key
+    
+    // Helper to find existing entry by any matching identifier
+    const findExistingEntry = (master: MasterRecord | undefined, contactAircraftMap: Map<string, {
+      contact_id: string;
+      aircraft: { registration: string; flight_count: number; airports: string; brand: string; model: string; category: string }[];
+      franchises: Set<string>;
+      franchiseFlightCounts: Map<string, number>;
+      franchiseAircraftData: Map<string, { registration: string; flight_count: number; airports: string; brand: string; model: string; category: string }[]>;
+      masterData: Record<string, string>;
+    }>): string | null => {
+      if (!master) return null;
+      
+      const name = normalizeName(master);
+      if (!name) return null;
+      
+      // Check all possible keys for this record
+      const possibleKeys: string[] = [];
+      
+      const email = normalizeEmail(master["Email"]);
+      if (email) possibleKeys.push(`email:${name}|${email}`);
+      
+      // Check ALL phone fields and create keys for each valid one
+      // This ensures we match regardless of which phone field contains the number
+      const mobile = normalizePhone(master["Mobile"]);
+      const directPhone = normalizePhone(master["Direct Phone"]);
+      const phone = normalizePhone(master["Phone"]);
+      
+      if (mobile && mobile.length >= 10) possibleKeys.push(`phone:${name}|${mobile}`);
+      if (directPhone && directPhone.length >= 10) possibleKeys.push(`phone:${name}|${directPhone}`);
+      if (phone && phone.length >= 10) possibleKeys.push(`phone:${name}|${phone}`);
+      
+      const street = normalizeAddress(master["Mailing Street"]);
+      if (street) possibleKeys.push(`addr:${name}|${street}`);
+      
+      possibleKeys.push(`name:${name}`);
+      
+      // Check if any of these keys already exist or have aliases
+      for (const key of possibleKeys) {
+        if (contactAircraftMap.has(key)) return key;
+        if (dedupKeyAliases.has(key)) return dedupKeyAliases.get(key)!;
+      }
+      
+      return null;
+    };
+    
+    // Helper to register all keys for an entry as aliases
+    const registerKeyAliases = (primaryKey: string, master: MasterRecord | undefined) => {
+      if (!master) return;
+      
+      const name = normalizeName(master);
+      if (!name) return;
+      
+      const email = normalizeEmail(master["Email"]);
+      if (email) dedupKeyAliases.set(`email:${name}|${email}`, primaryKey);
+      
+      // Register ALL phone numbers as aliases (same key type for all)
+      const mobile = normalizePhone(master["Mobile"]);
+      const directPhone = normalizePhone(master["Direct Phone"]);
+      const phone = normalizePhone(master["Phone"]);
+      
+      if (mobile && mobile.length >= 10) dedupKeyAliases.set(`phone:${name}|${mobile}`, primaryKey);
+      if (directPhone && directPhone.length >= 10) dedupKeyAliases.set(`phone:${name}|${directPhone}`, primaryKey);
+      if (phone && phone.length >= 10) dedupKeyAliases.set(`phone:${name}|${phone}`, primaryKey);
+      
+      const street = normalizeAddress(master["Mailing Street"]);
+      if (street) dedupKeyAliases.set(`addr:${name}|${street}`, primaryKey);
+      
+      dedupKeyAliases.set(`name:${name}`, primaryKey);
     };
     
     // First pass: collect all aircraft per contact per franchise
-    // Use dedup key (name+street) to merge duplicate CRM records
+    // Use multi-tier dedup (email > phone > address > name) to merge duplicate CRM records
     const contactAircraftMap = new Map<string, {
       contact_id: string;
       aircraft: { registration: string; flight_count: number; airports: string; brand: string; model: string; category: string }[];
@@ -414,8 +554,17 @@ export default function Home() {
         // Get master data
         const master = masterMap.get(contactId);
         
-        // Create dedup key - use name+street if available, fallback to contact_id
-        const dedupKey = createDedupKey(master) || contactId;
+        // Multi-tier dedup: first try to find existing entry by any matching identifier
+        let existingKey = findExistingEntry(master, contactAircraftMap);
+        let dedupKey: string;
+        
+        if (existingKey) {
+          // Found existing entry - use that key
+          dedupKey = existingKey;
+        } else {
+          // Create new key
+          dedupKey = createDedupKey(master) || contactId;
+        }
         
         // Get or create contact entry
         let contactEntry = contactAircraftMap.get(dedupKey);
@@ -429,10 +578,17 @@ export default function Home() {
             masterData: master ? { ...master } : {}
           };
           contactAircraftMap.set(dedupKey, contactEntry);
+          // Register all possible keys as aliases for future lookups
+          registerKeyAliases(dedupKey, master);
         } else if (master && Object.keys(contactEntry.masterData).length === 0) {
           // If existing entry has no master data but this one does, use it
           contactEntry.masterData = { ...master };
           contactEntry.contact_id = contactId;
+          // Also update aliases with new data
+          registerKeyAliases(dedupKey, master);
+        } else if (master) {
+          // Existing entry already has master data, but register any NEW aliases from this record
+          registerKeyAliases(dedupKey, master);
         }
         
         // Add franchise
