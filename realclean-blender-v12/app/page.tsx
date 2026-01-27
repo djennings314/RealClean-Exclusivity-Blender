@@ -396,7 +396,7 @@ export default function Home() {
     };
     
     // Multi-tier dedup key creation - uses best available identifiers
-    // Priority: 1) Name+Email, 2) Name+Phone, 3) Name+NormalizedAddress, 4) Name only
+    // Priority: 1) Name+Email, 2) Name+AnyPhone, 3) Name+NormalizedAddress, 4) Name only
     const createDedupKey = (master: MasterRecord | undefined): string => {
       if (!master) return '';
       
@@ -409,25 +409,18 @@ export default function Home() {
         return `email:${name}|${email}`;
       }
       
-      // Priority 2: Name + Mobile Phone (very reliable)
+      // Priority 2: Name + Any Phone (check all phone fields, use first valid one)
+      // All phone numbers normalize to same key type to handle cases where
+      // the same number appears in different fields across records
       const mobile = normalizePhone(master["Mobile"]);
-      if (mobile && mobile.length >= 10) {
-        return `mobile:${name}|${mobile}`;
-      }
-      
-      // Priority 3: Name + Direct Phone
       const directPhone = normalizePhone(master["Direct Phone"]);
-      if (directPhone && directPhone.length >= 10) {
-        return `direct:${name}|${directPhone}`;
-      }
-      
-      // Priority 4: Name + Any Phone
       const phone = normalizePhone(master["Phone"]);
-      if (phone && phone.length >= 10) {
-        return `phone:${name}|${phone}`;
+      const anyPhone = [mobile, directPhone, phone].find(p => p && p.length >= 10);
+      if (anyPhone) {
+        return `phone:${name}|${anyPhone}`;
       }
       
-      // Priority 5: Name + Normalized Address (handles variations like "NE" vs no directional)
+      // Priority 3: Name + Normalized Address (handles variations like "NE" vs no directional)
       const street = normalizeAddress(master["Mailing Street"]);
       if (street) {
         return `addr:${name}|${street}`;
@@ -462,13 +455,14 @@ export default function Home() {
       const email = normalizeEmail(master["Email"]);
       if (email) possibleKeys.push(`email:${name}|${email}`);
       
+      // Check ALL phone fields and create keys for each valid one
+      // This ensures we match regardless of which phone field contains the number
       const mobile = normalizePhone(master["Mobile"]);
-      if (mobile && mobile.length >= 10) possibleKeys.push(`mobile:${name}|${mobile}`);
-      
       const directPhone = normalizePhone(master["Direct Phone"]);
-      if (directPhone && directPhone.length >= 10) possibleKeys.push(`direct:${name}|${directPhone}`);
-      
       const phone = normalizePhone(master["Phone"]);
+      
+      if (mobile && mobile.length >= 10) possibleKeys.push(`phone:${name}|${mobile}`);
+      if (directPhone && directPhone.length >= 10) possibleKeys.push(`phone:${name}|${directPhone}`);
       if (phone && phone.length >= 10) possibleKeys.push(`phone:${name}|${phone}`);
       
       const street = normalizeAddress(master["Mailing Street"]);
@@ -495,13 +489,13 @@ export default function Home() {
       const email = normalizeEmail(master["Email"]);
       if (email) dedupKeyAliases.set(`email:${name}|${email}`, primaryKey);
       
+      // Register ALL phone numbers as aliases (same key type for all)
       const mobile = normalizePhone(master["Mobile"]);
-      if (mobile && mobile.length >= 10) dedupKeyAliases.set(`mobile:${name}|${mobile}`, primaryKey);
-      
       const directPhone = normalizePhone(master["Direct Phone"]);
-      if (directPhone && directPhone.length >= 10) dedupKeyAliases.set(`direct:${name}|${directPhone}`, primaryKey);
-      
       const phone = normalizePhone(master["Phone"]);
+      
+      if (mobile && mobile.length >= 10) dedupKeyAliases.set(`phone:${name}|${mobile}`, primaryKey);
+      if (directPhone && directPhone.length >= 10) dedupKeyAliases.set(`phone:${name}|${directPhone}`, primaryKey);
       if (phone && phone.length >= 10) dedupKeyAliases.set(`phone:${name}|${phone}`, primaryKey);
       
       const street = normalizeAddress(master["Mailing Street"]);
