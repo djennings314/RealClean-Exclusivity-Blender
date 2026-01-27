@@ -53,6 +53,114 @@ interface FranchiseData {
 
 type AppStep = "upload" | "processing" | "review" | "export";
 
+// Brand normalization mapping - maps product line names to actual manufacturers
+// and returns both the normalized brand and updated model
+const BRAND_MAPPING: Record<string, string> = {
+  // Cessna products
+  'CITATION': 'CESSNA',
+  'CARAVAN': 'CESSNA',
+  'CONQUEST': 'CESSNA',
+  'MUSTANG': 'CESSNA',
+  
+  // Bombardier products
+  'CHALLENGER': 'BOMBARDIER',
+  'LEARJET': 'BOMBARDIER',
+  'GLOBAL': 'BOMBARDIER',
+  
+  // Beechcraft products
+  'KING AIR': 'BEECHCRAFT',
+  'BARON': 'BEECHCRAFT',
+  'BONANZA': 'BEECHCRAFT',
+  'PREMIER': 'BEECHCRAFT',
+  'HAWKER': 'BEECHCRAFT',
+  'BEECHJET': 'BEECHCRAFT',
+  
+  // Dassault products
+  'FALCON': 'DASSAULT',
+  
+  // Piper products
+  'CHEYENNE': 'PIPER',
+  'MERIDIAN': 'PIPER',
+  'MIRAGE': 'PIPER',
+  'MALIBU': 'PIPER',
+  'MALIBU JETPROP': 'PIPER',
+  'MATRIX': 'PIPER',
+  'M350': 'PIPER',
+  'M500': 'PIPER',
+  'M600': 'PIPER',
+  'M600 SLS': 'PIPER',
+  
+  // Piaggio products
+  'AVANTI': 'PIAGGIO',
+  
+  // IAI products
+  'WESTWIND': 'IAI',
+  'ASTRA': 'IAI',
+  
+  // Daher products (TBM is often listed as SOCATA)
+  'SOCATA': 'DAHER',
+  'TBM': 'DAHER',
+  
+  // Bell helicopters - model names that appear as brands
+  'B-3 JETRANGER III': 'BELL',
+  'B JETRANGER II': 'BELL',
+  'A JETRANGER': 'BELL',
+  'JET RANGER X': 'BELL',
+  'L-3 LONGRANGER': 'BELL',
+  'L-4 LONGRANGER IV': 'BELL',
+  'L-1 LONGRANGER II': 'BELL',
+  'LT TWINRANGER': 'BELL',
+  'GLOBALRANGER': 'BELL',
+  
+  // Airbus helicopters
+  'EUROCOPTER': 'AIRBUS',
+  'H125': 'AIRBUS',
+  'H135': 'AIRBUS',
+  'H145': 'AIRBUS',
+  'H120': 'AIRBUS',
+  'EC-145': 'AIRBUS',
+  'EC-155B': 'AIRBUS',
+  'EC-135P2': 'AIRBUS',
+  'EC-130B-4 ECUREUIL': 'AIRBUS',
+  'AS-350B-3 ECUREUIL': 'AIRBUS',
+  'AS-350B-2 ECUREUIL': 'AIRBUS',
+  'AS-355F-1 ECUREUIL': 'AIRBUS',
+  'AS-365N-2 DAUPHIN 2': 'AIRBUS',
+  'AS-365N DAUPHIN 2': 'AIRBUS',
+  'BK-117C-1': 'AIRBUS',
+  
+  // Leonardo helicopters
+  'A109E POWER': 'LEONARDO',
+  'A109SP GRANDNEW': 'LEONARDO',
+  'AW139': 'LEONARDO',
+  'AW119KX': 'LEONARDO',
+  
+  // Mitsubishi
+  'MU-2P': 'MITSUBISHI',
+  'MU-2N': 'MITSUBISHI',
+  'MU-2F': 'MITSUBISHI',
+  
+  // Eclipse
+  'EA500': 'ECLIPSE',
+};
+
+// Normalize brand and update model accordingly
+const normalizeBrand = (rawBrand: string, rawModel: string): { brand: string; model: string } => {
+  const upperBrand = (rawBrand || '').toUpperCase().trim();
+  const cleanModel = (rawModel || '').trim();
+  
+  if (BRAND_MAPPING[upperBrand]) {
+    // Brand needs normalization - prepend original brand to model
+    return {
+      brand: BRAND_MAPPING[upperBrand],
+      model: cleanModel ? `${upperBrand} ${cleanModel}` : upperBrand
+    };
+  }
+  
+  // No mapping needed
+  return { brand: rawBrand || '', model: cleanModel };
+};
+
 // Blender Animation Component
 function BlenderAnimation({ progress, statusText }: { progress: number; statusText: string }) {
   return (
@@ -615,12 +723,15 @@ export default function Home() {
           airports.split(',').map(a => a.trim()).filter(a => a).forEach(a => existingAirports.add(a));
           existingFranchiseAircraft.airports = Array.from(existingAirports).join(',');
         } else {
+          const rawBrand = (aircraft?.brand || '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+          const rawModel = (aircraft?.model || '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+          const normalized = normalizeBrand(rawBrand, rawModel);
           franchiseAircraft.push({
             registration,
             flight_count: flightCount,
             airports,
-            brand: (aircraft?.brand || '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim(),
-            model: (aircraft?.model || '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim(),
+            brand: normalized.brand,
+            model: normalized.model,
             category: (aircraft?.category || '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim()
           });
         }
@@ -634,12 +745,15 @@ export default function Home() {
           airports.split(',').map(a => a.trim()).filter(a => a).forEach(a => existingAirports.add(a));
           existingAircraft.airports = Array.from(existingAirports).join(',');
         } else {
+          const rawBrand2 = (aircraft?.brand || '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+          const rawModel2 = (aircraft?.model || '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+          const normalized2 = normalizeBrand(rawBrand2, rawModel2);
           contactEntry.aircraft.push({
             registration,
             flight_count: flightCount,
             airports,
-            brand: (aircraft?.brand || '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim(),
-            model: (aircraft?.model || '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim(),
+            brand: normalized2.brand,
+            model: normalized2.model,
             category: (aircraft?.category || '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim()
           });
         }
