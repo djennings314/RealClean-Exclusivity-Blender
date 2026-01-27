@@ -554,7 +554,7 @@ export default function Home() {
     const MINIMUM_CONTACTS_PER_FRANCHISE = 250;
     
     // Assign contested contacts with minimum threshold balancing
-    // Priority 1: Fill franchises below minimum threshold
+    // Priority 1: Fill the SMALLEST lists first (furthest below minimum)
     // Priority 2: Assign by highest flight count (once all at minimum)
     contested.sort((a, b) => b.total_flights - a.total_flights); // Higher total flights first
     
@@ -567,22 +567,24 @@ export default function Home() {
       let bestFranchise: string;
       
       if (franchisesBelowMin.length > 0) {
-        // PRIORITY 1: Assign to a franchise below minimum
-        // Among those below minimum, pick the one with highest flight count for this contact
+        // PRIORITY 1: Assign to the franchise FURTHEST BELOW minimum (smallest list)
+        // This ensures we fill up the smallest lists first
         bestFranchise = franchisesBelowMin[0];
+        let smallestCount = franchiseCounts.get(bestFranchise) || 0;
         let bestFlightCount = contact.franchiseFlightCounts.get(bestFranchise) || 0;
         
         for (const franchise of franchisesBelowMin) {
-          const flightCount = contact.franchiseFlightCounts.get(franchise) || 0;
           const currentCount = franchiseCounts.get(franchise) || 0;
-          const bestCurrentCount = franchiseCounts.get(bestFranchise) || 0;
+          const flightCount = contact.franchiseFlightCounts.get(franchise) || 0;
           
-          if (flightCount > bestFlightCount) {
-            // Higher flight count wins
-            bestFlightCount = flightCount;
+          if (currentCount < smallestCount) {
+            // Smaller list wins - fill it first
+            smallestCount = currentCount;
             bestFranchise = franchise;
-          } else if (flightCount === bestFlightCount && currentCount < bestCurrentCount) {
-            // Tiebreaker: fewer contacts
+            bestFlightCount = flightCount;
+          } else if (currentCount === smallestCount && flightCount > bestFlightCount) {
+            // Tiebreaker: higher flight count
+            bestFlightCount = flightCount;
             bestFranchise = franchise;
           }
         }
@@ -616,6 +618,7 @@ export default function Home() {
     await new Promise(r => setTimeout(r, 500));
     
     // Update primary aircraft/airports for each contact based on their ASSIGNED franchise
+    // Also update totals to show ONLY aircraft/flights for the assigned franchise
     setStatusText("Updating primary aircraft data...");
     setProgress(85);
     
@@ -634,6 +637,16 @@ export default function Home() {
         contact.brand = primary.brand;
         contact.model = primary.model;
         contact.category = primary.category;
+        
+        // Update totals to show ONLY this franchise's aircraft and flights
+        contact.total_aircraft = franchiseAircraft.length;
+        contact.total_flights = franchiseAircraft.reduce((sum, a) => sum + a.flight_count, 0);
+        contact.all_registrations = franchiseAircraft.map(a => a.registration).join(', ');
+        contact.all_aircraft_details = franchiseAircraft.map(a => {
+          const brand = (a.brand || '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+          const model = (a.model || '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+          return `${a.registration} (${brand} ${model})`.trim();
+        }).join(', ');
       }
     }
     
